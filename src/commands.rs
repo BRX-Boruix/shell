@@ -3361,15 +3361,25 @@ fn exec_via_path(path: &[u8], arg: &[u8]) -> u8 {
             // 而 rtld 的用法本来就是 `rtld <program>`——这里替用户敲那两个字。
             // 边界：这不是内核兑现 PT_INTERP（那要多镜像装载 + auxv），体感相同、机制不同。
             if matches!(e, libsys::Error::NotSupported) {
-                const INTERP: &[u8] = b"/volumes/BORUIX_DATA/3p/rtld.elf";
-                if let Ok(ipath) = core::str::from_utf8(INTERP) {
-                    if libsys::stat(ipath).is_ok() {
+                // **按顺序找解释器**（不再写死单个路径）：1) 程序自己目录  2) /programs  3) 数据盘 3p
+                let mut cands: Vec<Vec<u8>> = Vec::new();
+                if let Some(slash) = path.iter().rposition(|&c| c == b'/') {
+                    let mut own = path[..slash].to_vec();
+                    own.extend_from_slice(b"/rtld.elf");
+                    cands.push(own);
+                }
+                cands.push(b"/programs/rtld.elf".to_vec());
+                cands.push(b"/volumes/BORUIX_DATA/3p/rtld.elf".to_vec());
+                for cand in cands {
+                    let Ok(cs) = core::str::from_utf8(&cand) else { continue };
+                    if libsys::stat(cs).is_ok() {
                         out(b"boruix: dynamic image -> delegating to ");
-                        out(INTERP);
+                        out(&cand);
                         out(b"\n");
-                        return exec_via_path(INTERP, path);
+                        return exec_via_path(&cand, path);
                     }
                 }
+                out(b"boruix: dynamic image but no interpreter found (tried program dir, /programs, data disk)\n");
             }
             report_exec_error(path, e);
             126
