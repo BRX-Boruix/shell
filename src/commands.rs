@@ -3356,6 +3356,21 @@ fn exec_via_path(path: &[u8], arg: &[u8]) -> u8 {
             }
         }
         Err(e) => {
+            // **动态程序自动转交解释器**：用户敲 `./prog` 即可，不必记住 rtld。
+            // 内核如实拒绝含 PT_INTERP 的镜像（它不替任何人做重定位）；
+            // 而 rtld 的用法本来就是 `rtld <program>`——这里替用户敲那两个字。
+            // 边界：这不是内核兑现 PT_INTERP（那要多镜像装载 + auxv），体感相同、机制不同。
+            if matches!(e, libsys::Error::NotSupported) {
+                const INTERP: &[u8] = b"/volumes/BORUIX_DATA/3p/rtld.elf";
+                if let Ok(ipath) = core::str::from_utf8(INTERP) {
+                    if libsys::stat(ipath).is_ok() {
+                        out(b"boruix: dynamic image -> delegating to ");
+                        out(INTERP);
+                        out(b"\n");
+                        return exec_via_path(INTERP, path);
+                    }
+                }
+            }
             report_exec_error(path, e);
             126
         }
