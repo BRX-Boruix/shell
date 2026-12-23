@@ -3361,7 +3361,13 @@ fn exec_via_path(path: &[u8], arg: &[u8]) -> u8 {
             // 而 rtld 的用法本来就是 `rtld <program>`——这里替用户敲那两个字。
             // 边界：这不是内核兑现 PT_INTERP（那要多镜像装载 + auxv），体感相同、机制不同。
             if matches!(e, libsys::Error::NotSupported) {
-                // **按顺序找解释器**（不再写死单个路径）：1) 程序自己目录  2) /programs  3) 数据盘 3p
+                // **按顺序找解释器**：1) 程序自己目录  2) /programs（ISO 自带）。
+                //
+                // **不查数据盘**（2026-12-24 修）：此前还有一条
+                // `/volumes/BORUIX_DATA/3p/rtld.elf` 的回落，那是把**盘名与盘上路径写进了系统**
+                // ——`checks/dist/no_disk_in_system.py` 正是为此设的门禁（它当场报了这条）。
+                // 门禁的理由成立：盘不是系统的一部分；rtld 已随 ISO 发布到 `/programs`，
+                // 数据盘那份只在早期手工流程里用过，留着它等于让系统依赖一个可选盘。
                 let mut cands: Vec<Vec<u8>> = Vec::new();
                 if let Some(slash) = path.iter().rposition(|&c| c == b'/') {
                     let mut own = path[..slash].to_vec();
@@ -3369,7 +3375,6 @@ fn exec_via_path(path: &[u8], arg: &[u8]) -> u8 {
                     cands.push(own);
                 }
                 cands.push(b"/programs/rtld.elf".to_vec());
-                cands.push(b"/volumes/BORUIX_DATA/3p/rtld.elf".to_vec());
                 for cand in cands {
                     let Ok(cs) = core::str::from_utf8(&cand) else { continue };
                     if libsys::stat(cs).is_ok() {
@@ -3379,7 +3384,7 @@ fn exec_via_path(path: &[u8], arg: &[u8]) -> u8 {
                         return exec_via_path(&cand, path);
                     }
                 }
-                out(b"boruix: dynamic image but no interpreter found (tried program dir, /programs, data disk)\n");
+                out(b"boruix: dynamic image but no interpreter found (tried program dir, /programs)\n");
             }
             report_exec_error(path, e);
             126
